@@ -1,0 +1,1 @@
+Letakkan artefak hasil training Metode 2 di folder ini setelah struktur model dan pipeline inferensi diverifikasi.

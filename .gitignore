@@ -1,0 +1,26 @@
+# Python environment
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Local backups
+app_backup*.py
+app.py.backup*
+backup_sebelum_*/
+
+# Temporary test output
+hasil_uji_method3.png
+
+# Local secrets
+.streamlit/secrets.toml
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Method backup files
+methods/*_backup*.py
