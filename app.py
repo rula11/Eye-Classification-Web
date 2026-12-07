@@ -1,6 +1,6 @@
 from pathlib import Path
 import streamlit as st
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 import pandas as pd
 import numpy as np
 import hashlib
@@ -138,6 +138,213 @@ def upload_panel():
         return True
     return False
 
+
+
+# ============================================================
+# VISUALISASI GABUNGAN METHOD 1 DAN METHOD 2
+# ============================================================
+
+def _prepare_panel_image(array, categorical=False):
+    arr = np.asarray(array)
+
+    if categorical:
+        # 0 = background, 1 = sclera, 2 = iris, 3 = pupil
+        palette = np.array([
+            [20, 20, 20],
+            [80, 180, 255],
+            [255, 180, 0],
+            [255, 70, 70],
+        ], dtype=np.uint8)
+
+        arr = np.clip(arr.astype(np.int32), 0, 3)
+        arr = palette[arr]
+
+    elif arr.ndim == 2:
+        if arr.dtype == bool:
+            arr = arr.astype(np.uint8) * 255
+        else:
+            arr = np.nan_to_num(arr)
+            arr = np.clip(arr, 0, 255).astype(np.uint8)
+
+        arr = np.stack([arr] * 3, axis=-1)
+
+    elif arr.ndim == 3:
+        arr = np.nan_to_num(arr)
+        arr = np.clip(arr, 0, 255).astype(np.uint8)
+
+        if arr.shape[2] == 4:
+            arr = arr[:, :, :3]
+
+    else:
+        raise ValueError("Format citra visualisasi tidak dikenali.")
+
+    return Image.fromarray(arr).convert("RGB")
+
+
+def _make_contact_sheet(panels, columns=3,
+                        tile_width=420, tile_height=280):
+
+    rows = (len(panels) + columns - 1) // columns
+    header_height = 36
+    cell_height = tile_height + header_height
+
+    canvas = Image.new(
+        "RGB",
+        (columns * tile_width, rows * cell_height),
+        (25, 32, 43)
+    )
+
+    draw = ImageDraw.Draw(canvas)
+    font = ImageFont.load_default()
+
+    for index, (title, array, categorical) in enumerate(panels):
+
+        image = _prepare_panel_image(
+            array,
+            categorical=categorical
+        )
+
+        image.thumbnail(
+            (tile_width - 16, tile_height - 16),
+            Image.Resampling.LANCZOS
+        )
+
+        col = index % columns
+        row = index // columns
+
+        x = col * tile_width
+        y = row * cell_height
+
+        draw.rectangle(
+            [x, y, x + tile_width, y + header_height],
+            fill=(35, 76, 105)
+        )
+
+        draw.text(
+            (x + 10, y + 11),
+            title,
+            fill=(255, 255, 255),
+            font=font
+        )
+
+        image_x = x + (tile_width - image.width) // 2
+        image_y = y + header_height + (
+            tile_height - image.height
+        ) // 2
+
+        canvas.paste(image, (image_x, image_y))
+
+    return canvas
+
+
+def create_method1_visualization(visualization):
+
+    panels = [
+        ("01 - Resize", visualization["resized"], False),
+        ("02 - Morphological Reconstruction", visualization["reconstructed"], False),
+        ("03 - Adaptive Threshold", visualization["adaptive"], False),
+        ("04 - Pupil Mask", visualization["pupil_mask"], False),
+        ("05 - Pupil Detection", visualization["pupil_detection"], False),
+        ("06 - Iris and Pupil Detection", visualization["iris_pupil_detection"], False),
+        ("07 - ROI Detection", visualization["roi_detection"], False),
+        ("08 - Left ROI", visualization["left_roi"], False),
+        ("09 - Right ROI", visualization["right_roi"], False),
+        ("10 - Left Green CLAHE", visualization["left_green_clahe"], False),
+        ("11 - Right Green CLAHE", visualization["right_green_clahe"], False),
+        ("12 - Left Blackhat", visualization["left_blackhat"], False),
+        ("13 - Right Blackhat", visualization["right_blackhat"], False),
+        ("14 - Left Vessel Detection", visualization["left_vessel"], False),
+        ("15 - Right Vessel Detection", visualization["right_vessel"], False),
+    ]
+
+    return _make_contact_sheet(panels, columns=3)
+
+
+def create_method2_visualization(visualization, original_rgb):
+
+    original = Image.fromarray(
+        np.asarray(original_rgb, dtype=np.uint8)
+    ).convert("RGB")
+
+    mask = np.asarray(visualization["mask"])
+    mask_image = _prepare_panel_image(
+        mask,
+        categorical=True
+    )
+
+    # Overlay segmentasi pada citra asli
+    original_resized = original.resize(
+        mask_image.size,
+        Image.Resampling.LANCZOS
+    )
+
+    original_array = np.asarray(original_resized).copy()
+    mask_array = np.asarray(mask_image)
+
+    overlay_array = original_array.copy()
+    segmented_pixels = mask > 0
+
+    overlay_array[segmented_pixels] = (
+        0.55 * original_array[segmented_pixels]
+        + 0.45 * mask_array[segmented_pixels]
+    ).astype(np.uint8)
+
+    overlay = Image.fromarray(overlay_array)
+
+    # Deteksi lingkaran iris dan pupil
+    circle_image = original.copy()
+    circle_draw = ImageDraw.Draw(circle_image)
+
+    iris_circle = visualization["iris_circle"]
+    pupil_circle = visualization["pupil_circle"]
+
+    if iris_circle is not None:
+        x, y, radius = iris_circle
+        circle_draw.ellipse(
+            (x-radius, y-radius, x+radius, y+radius),
+            outline=(255, 60, 60),
+            width=5
+        )
+
+    if pupil_circle is not None:
+        x, y, radius = pupil_circle
+        circle_draw.ellipse(
+            (x-radius, y-radius, x+radius, y+radius),
+            outline=(50, 255, 80),
+            width=5
+        )
+
+    # ROI sclera
+    roi_image = original.copy()
+    roi_draw = ImageDraw.Draw(roi_image)
+
+    for box, color in [
+        (visualization["left_box"], (255, 220, 0)),
+        (visualization["right_box"], (0, 220, 255)),
+    ]:
+        if box is not None:
+            roi_draw.rectangle(
+                tuple(int(v) for v in box),
+                outline=color,
+                width=5
+            )
+
+    panels = [
+        ("01 - U-Net Segmentation Mask", mask, True),
+        ("02 - Sclera Mask", visualization["sclera_mask"], False),
+        ("03 - Iris Mask", visualization["iris_mask"], False),
+        ("04 - Pupil Mask", visualization["pupil_mask"], False),
+        ("05 - Segmentation Overlay", overlay, False),
+        ("06 - Iris and Pupil Detection", circle_image, False),
+        ("07 - Sclera ROI", roi_image, False),
+        ("08 - Left Vessel Detection", visualization["left_vessel"], False),
+        ("09 - Right Vessel Detection", visualization["right_vessel"], False),
+    ]
+
+    return _make_contact_sheet(panels, columns=3)
+
+
+
 def show_method2_inference():
     st.markdown("### Analisis Metode 2")
 
@@ -174,6 +381,24 @@ def show_method2_inference():
 
     if result is None:
         return
+
+    st.divider()
+    st.markdown("### Visualisasi Proses Metode 2")
+
+    original_rgb = np.array(
+        st.session_state.uploaded_image.convert("RGB")
+    )
+
+    combined_visualization = create_method2_visualization(
+        result["visualization"],
+        original_rgb
+    )
+
+    st.image(
+        combined_visualization,
+        caption="Visualisasi segmentasi U-Net dan ekstraksi fitur Method 2",
+        use_container_width=True
+    )
 
     st.divider()
     st.markdown("### Hasil Ekstraksi Fitur")
@@ -265,6 +490,19 @@ def show_method1_inference():
 
     if result is None:
         return
+
+    st.divider()
+    st.markdown("### Visualisasi Proses Metode 1")
+
+    combined_visualization = create_method1_visualization(
+        result["visualization"]
+    )
+
+    st.image(
+        combined_visualization,
+        caption="Visualisasi tahapan pengolahan citra dan ekstraksi fitur Method 1",
+        use_container_width=True
+    )
 
     st.divider()
     st.markdown("### Hasil Ekstraksi Fitur")
